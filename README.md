@@ -8,7 +8,8 @@ The logic lives in a plain [`SKILL.md`](./skills/tella-to-youtube/SKILL.md) plus
 dependency-light Python CLI, so it runs under **Claude Code, Claude Cowork, Codex, Cursor, or by
 hand** — see [Install](#install).
 
-No thumbnails, no A/B tests, no audio processing — just grab → generate → upload.
+Core path is just grab → generate → upload. A few optional add-ons (thumbnail, audio, track
+splitting) only run when you ask.
 
 ## What it does
 
@@ -16,9 +17,28 @@ No thumbnails, no A/B tests, no audio processing — just grab → generate → 
 2. Your agent generates a title + a description with timestamps from the transcript.
 3. Upload to **YouTube** in 4K.
 
-Optional: `tella split <video_id>` pulls the camera-only and screen-only tracks out separately
-(camera for Shorts, screen for everything else) into the recording's folder — no upload, just
-neatly organized files. Needs `ffmpeg`.
+### Optional add-ons
+
+- **Split tracks** — `tella split <video_id>` pulls the camera-only and screen-only tracks out
+  separately (camera for Shorts, screen for everything else) into the recording's folder. No
+  upload, just neatly organized files. Needs `ffmpeg`.
+- **Thumbnail** — `thumbnail --title "..."` generates a single high-CTR 16:9 image with OpenAI's
+  latest image model (`gpt-image-2`). The composition formula is adapted from the
+  [SamurAIGPT "youtube-thumbnail" skill](https://github.com/SamurAIGPT/Generative-Media-Skills/blob/main/library/visual/youtube-thumbnail/SKILL.md)
+  (that one routes through muapi; we call the OpenAI Images API directly). Needs `OPENAI_API_KEY`.
+  Pass the result to `youtube upload --thumbnail`.
+- **Audio enhancement** — `audio enhance <video>` runs the audio through an
+  [Auphonic](https://auphonic.com/) preset and muxes it back with no video re-encode. Needs
+  `ffmpeg`, `AUPHONIC_API_KEY`, and a preset (see below).
+
+#### Auphonic presets
+
+All the audio settings (loudness, adaptive leveler, denoise, output format, …) live in an
+Auphonic **preset**, which you create once and reuse. Create one at Auphonic → **Presets → New
+Preset**, then set `AUPHONIC_PRESET` to its UUID. See Auphonic's
+[preset documentation](https://auphonic.com/help/web/preset.html) and this practical
+[guide to Auphonic](https://www.buzzsprout.com/blog/auphonic-for-podcasters) for what the
+algorithms do. Preset UUIDs are account-specific, so there's no shared default.
 
 ## Setup
 
@@ -75,6 +95,9 @@ tella2yt tella download <video_id>           # download latest completed export
 tella2yt tella split <video_id>              # separate camera-only + screen-only tracks (needs ffmpeg)
 
 tella2yt youtube auth                        # OAuth consent (browser)
-tella2yt youtube upload <file> --meta meta.json --meta-out result.json
+tella2yt youtube upload <file> --meta meta.json [--thumbnail thumb.png] --meta-out result.json
 tella2yt youtube update-privacy <video_id> public
+
+tella2yt thumbnail --title "..." [--subject "..."] --output thumb.png --crop-16x9   # optional (OpenAI)
+tella2yt audio enhance <video> [--preset UUID]     # optional (Auphonic)
 ```

@@ -43,6 +43,7 @@ import sys
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 # =============================================================================
@@ -574,7 +575,8 @@ def _build_video_body(meta: dict, default_title: str) -> dict:
     }
 
 
-def youtube_upload(service, video_path: Path, meta: dict, meta_out: Path | None):
+def youtube_upload(service, video_path: Path, meta: dict, meta_out: Path | None,
+                   thumbnail: Path | None = None):
     """Resumable upload with retries. Returns the API video resource."""
     from googleapiclient.http import MediaFileUpload
 
@@ -617,6 +619,23 @@ def youtube_upload(service, video_path: Path, meta: dict, meta_out: Path | None)
     print(f"  Video ID:  {vid}")
     print(f"  URL:       https://youtu.be/{vid}")
     print(f"  Studio:    https://studio.youtube.com/video/{vid}/edit")
+
+    # Optional custom thumbnail (e.g. from `tella2yt thumbnail`).
+    if thumbnail:
+        if thumbnail.exists():
+            try:
+                mime = {".png": "image/png", ".jpg": "image/jpeg",
+                        ".jpeg": "image/jpeg"}.get(thumbnail.suffix.lower(), "image/png")
+                service.thumbnails().set(
+                    videoId=vid, media_body=MediaFileUpload(str(thumbnail), mimetype=mime)
+                ).execute()
+                print(f"  Thumbnail: set ({thumbnail.name})")
+            except Exception as e:
+                # Custom thumbnails need a phone-verified channel; don't fail the upload.
+                print(f"  Thumbnail: upload failed ({e}). Add it manually in YouTube Studio.")
+        else:
+            print(f"  Thumbnail: file not found ({thumbnail}) — skipped.")
+
     if meta_out:
         meta_out.write_text(json.dumps(response, indent=2))
         print(f"  Response:  {meta_out}")
@@ -659,6 +678,7 @@ def cmd_youtube_upload(args):
         Path(args.video),
         meta,
         Path(args.meta_out) if args.meta_out else None,
+        thumbnail=Path(args.thumbnail) if args.thumbnail else None,
     )
 
 
@@ -674,6 +694,228 @@ def cmd_youtube_update_privacy(args):
     ).execute()
     print(f"Privacy for {args.video_id} → {args.status}")
     print(f"  URL: https://youtu.be/{args.video_id}")
+
+
+# =============================================================================
+#  OPTIONAL: one-shot YouTube thumbnail via OpenAI gpt-image
+# =============================================================================
+#
+# Generates a single high-impact 16:9 thumbnail (no grid). The composition
+# formula — emotion-first subject, 3–5 word overlay, high contrast, rule of
+# thirds — is adapted from the SamurAIGPT "youtube-thumbnail" skill:
+#   https://github.com/SamurAIGPT/Generative-Media-Skills/blob/main/library/visual/youtube-thumbnail/SKILL.md
+# That skill routes through muapi; here we call OpenAI's Images API directly
+# with gpt-image-2 (OpenAI's latest image model as of 2026), so the only
+# requirement is an OPENAI_API_KEY — no extra Python packages.
+
+# OpenAI's latest image model. Override with --model if a newer one ships.
+DEFAULT_IMAGE_MODEL = "gpt-image-2"
+
+
+def _build_thumbnail_prompt(title: str, style: str, subject: str | None) -> str:
+    """Compose a gpt-image prompt using the SamurAIGPT high-CTR formula.
+
+    Deliberately keeps *rendered* text out of the prompt — image models render
+    text unreliably, so we leave room for a clean overlay added in post.
+    """
+    subject_line = (
+        f"Feature: {subject}. " if subject
+        else "Feature an object or scene that dramatizes the topic. "
+    )
+    return (
+        f"A high-CTR YouTube thumbnail, 16:9, for a video about: {title}. "
+        f"{subject_line}"
+        f"{style}, youtube thumbnail composition, rule of thirds with the subject on "
+        f"one side and clean empty space on the other for a text overlay, ultra "
+        f"detailed, vibrant, high contrast, dramatic lighting, professional. "
+        f"Do NOT render any words or letters in the image — leave space for text."
+    )
+
+
+def cmd_thumbnail(args):
+    """One-shot 16:9 thumbnail via OpenAI gpt-image. Saves a PNG; no grid."""
+    import base64
+
+    api_key = get_secret("OPENAI_API_KEY")
+    if not api_key:
+        sys.exit("OPENAI_API_KEY is not set. Run `tella2yt setup` or export it.")
+
+    prompt = args.prompt or _build_thumbnail_prompt(args.title or "", args.style, args.subject)
+    if not (args.prompt or args.title):
+        sys.exit("Provide either --prompt or --title.")
+
+    out = Path(args.output) if args.output else (DOWNLOAD_DIR / "thumbnail.png")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    print(f"Generating thumbnail with {args.model} ({args.size})...")
+    body = json.dumps({
+        "model": args.model,
+        "prompt": prompt,
+        "size": args.size,   # 1536x1024 is gpt-image's landscape option (≈16:9)
+        "n": 1,
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/images/generations", data=body, method="POST"
+    )
+    req.add_header("Authorization", f"Bearer {api_key}")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        sys.exit(f"OpenAI API error ({e.code}): {e.read().decode()[:500]}")
+
+    b64 = data["data"][0].get("b64_json")
+    if not b64:
+        sys.exit(f"No image returned: {json.dumps(data)[:500]}")
+    out.write_bytes(base64.b64decode(b64))
+    print(f"  Saved: {out}")
+
+    # Optional: crop the 3:2 render to a true 16:9 if Pillow is available.
+    if args.crop_16x9:
+        try:
+            from PIL import Image
+        except ImportError:
+            print("  (Pillow not installed — skipping 16:9 crop. `pip install pillow` to enable.)")
+        else:
+            img = Image.open(out)
+            w, h = img.size
+            target_h = int(w * 9 / 16)
+            if target_h < h:
+                top = (h - target_h) // 2
+                img.crop((0, top, w, top + target_h)).save(out)
+                print(f"  Cropped to 16:9 ({w}x{target_h}).")
+
+    print("\nText overlay tip: add 3–5 bold words in post (Canva/Photoshop) — "
+          "Impact-style all-caps with a dark outline, placed in the empty third.")
+
+
+# =============================================================================
+#  OPTIONAL: audio engineering via Auphonic
+# =============================================================================
+#
+# Extracts the audio, runs it through an Auphonic *preset* you configure once
+# (loudness, leveler, denoise, etc.), and muxes the enhanced track back in with
+# NO video re-encode (-c:v copy). You must create the preset in your Auphonic
+# account and set AUPHONIC_PRESET to its UUID — see README → Audio enhancement.
+
+AUPHONIC_BASE = "https://auphonic.com/api"
+
+
+def _auphonic_json(method: str, path: str, key: str, body: dict | None = None) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{AUPHONIC_BASE}{path}", data=data, method=method)
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req) as resp:
+        return json.loads(resp.read())
+
+
+def _auphonic_upload(uuid: str, key: str, audio_path: Path) -> None:
+    """Multipart-upload the audio file to an Auphonic production (stdlib only)."""
+    boundary = "----tella2yt" + os.urandom(8).hex()
+    body = bytearray()
+    body += f"--{boundary}\r\n".encode()
+    body += (
+        f'Content-Disposition: form-data; name="input_file"; '
+        f'filename="{audio_path.name}"\r\n'
+    ).encode()
+    body += b"Content-Type: audio/wav\r\n\r\n"
+    body += audio_path.read_bytes()
+    body += f"\r\n--{boundary}--\r\n".encode()
+
+    req = urllib.request.Request(
+        f"{AUPHONIC_BASE}/production/{uuid}/upload.json", data=bytes(body), method="POST"
+    )
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    urllib.request.urlopen(req).read()
+
+
+def cmd_audio_enhance(args):
+    """Enhance a video's audio through an Auphonic preset, muxing back losslessly."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg not found. Install it: brew install ffmpeg / apt install ffmpeg")
+
+    key = get_secret("AUPHONIC_API_KEY")
+    preset = args.preset or get_secret("AUPHONIC_PRESET")
+    if not key:
+        sys.exit("AUPHONIC_API_KEY is not set. Run `tella2yt setup` or export it.")
+    if not preset:
+        sys.exit("No Auphonic preset. Set AUPHONIC_PRESET (its UUID) — see README → Audio enhancement.")
+
+    video = Path(args.video)
+    if not video.exists():
+        sys.exit(f"Video not found: {video}")
+    out = Path(args.output) if args.output else video.with_name(f"{video.stem}-enhanced.mp4")
+
+    with tempfile.TemporaryDirectory(prefix="tella2yt-audio-") as tmp:
+        raw_wav = Path(tmp) / "raw.wav"
+        enh_wav = Path(tmp) / "enhanced.wav"
+
+        print("Extracting audio...")
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-vn",
+             "-c:a", "pcm_s16le", str(raw_wav)],
+            check=True,
+        )
+
+        print(f"Creating Auphonic production (preset {preset})...")
+        prod = _auphonic_json(
+            "POST", "/productions.json", key,
+            {"title": f"tella2yt — {video.stem}", "preset": preset},
+        )
+        uuid = prod["data"]["uuid"]
+
+        print("Uploading audio...")
+        _auphonic_upload(uuid, key, raw_wav)
+
+        print("Starting processing...")
+        _auphonic_json("POST", f"/production/{uuid}/start.json", key, {})
+
+        print("Waiting for Auphonic (status 3 = done)...")
+        result = None
+        for _ in range(args.timeout // 5):
+            info = _auphonic_json("GET", f"/production/{uuid}.json", key)
+            status = str(info["data"].get("status"))
+            if status == "3":
+                result = info
+                break
+            if status in ("2", "9", "10", "12", "13"):  # error-ish terminal states
+                sys.exit(f"Auphonic production failed (status {status}).")
+            sys.stdout.write(f"\r  status {status}...   ")
+            sys.stdout.flush()
+            time.sleep(5)
+        if not result:
+            sys.exit("\nAuphonic timed out.")
+        print("\r  Processing complete.        ")
+
+        outputs = result["data"].get("output_files", [])
+        if not outputs:
+            sys.exit("Auphonic returned no output files (check the preset's output formats).")
+        filename = outputs[0]["filename"]
+        print(f"Downloading enhanced audio ({filename})...")
+        dl = urllib.request.Request(
+            f"{AUPHONIC_BASE}/download/audio-result/{uuid}/{urllib.parse.quote(filename)}"
+        )
+        dl.add_header("Authorization", f"Bearer {key}")
+        with urllib.request.urlopen(dl) as resp:
+            enh_wav.write_bytes(resp.read())
+
+        print("Muxing enhanced audio back (no video re-encode)...")
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(enh_wav),
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+             "-map", "0:v", "-map", "1:a", str(out)],
+            check=True,
+        )
+
+    print(f"\nDone: {out}")
+    print("  Use this file for the YouTube upload (audio enhanced, video untouched).")
 
 
 # =============================================================================
@@ -763,6 +1005,23 @@ def cmd_setup(args):
     else:
         print("  Skipped (no client_secrets.json yet).")
 
+    # --- Optional integrations ---
+    print("\n[optional] Add-ons — press Enter to skip any of these.")
+    print("  • OpenAI key → `tella2yt thumbnail` (one-shot gpt-image thumbnail)")
+    openai_key = _ask("  OPENAI_API_KEY (optional)")
+    if openai_key:
+        _write_config_value("OPENAI_API_KEY", openai_key)
+        print(f"  Saved to {CONFIG_ENV}")
+
+    print("  • Auphonic → `tella2yt audio enhance` (audio engineering)")
+    print("    First create a preset in Auphonic (Presets → New Preset) and copy its UUID.")
+    auph_key = _ask("  AUPHONIC_API_KEY (optional)")
+    if auph_key:
+        _write_config_value("AUPHONIC_API_KEY", auph_key)
+    auph_preset = _ask("  AUPHONIC_PRESET UUID (optional)")
+    if auph_preset:
+        _write_config_value("AUPHONIC_PRESET", auph_preset)
+
     print("\nSetup done. Verify anytime with:  tella2yt doctor")
 
 
@@ -783,9 +1042,14 @@ def cmd_doctor(args):
     except ImportError:
         print("Google libs:      NOT INSTALLED (pip install google-api-python-client google-auth google-auth-oauthlib)")
 
-    # ffmpeg — only needed for `tella split` (camera/screen separation)
+    # ffmpeg — needed for `tella split` and `audio enhance`
     import shutil
-    print(f"ffmpeg:           {'installed' if shutil.which('ffmpeg') else 'NOT INSTALLED (needed only for `tella split` — brew install ffmpeg)'}")
+    print(f"ffmpeg:           {'installed' if shutil.which('ffmpeg') else 'NOT INSTALLED (needed for `tella split` / `audio enhance` — brew install ffmpeg)'}")
+
+    # Optional integrations
+    print(f"OPENAI_API_KEY:   {'set' if get_secret('OPENAI_API_KEY') else 'not set (optional — `thumbnail`)'}")
+    print(f"AUPHONIC_API_KEY: {'set' if get_secret('AUPHONIC_API_KEY') else 'not set (optional — `audio enhance`)'}")
+    print(f"AUPHONIC_PRESET:  {'set' if get_secret('AUPHONIC_PRESET') else 'not set (optional — `audio enhance`)'}")
 
     # Live checks (best-effort, non-fatal)
     if tella:
@@ -879,6 +1143,7 @@ def build_parser() -> argparse.ArgumentParser:
     y_up.add_argument("--tags", help="Comma-separated")
     y_up.add_argument("--privacy", choices=["public", "unlisted", "private"])
     y_up.add_argument("--category", help="Category ID (default 28 = Science & Tech)")
+    y_up.add_argument("--thumbnail", help="Path to a custom thumbnail image (needs phone-verified channel)")
     y_up.add_argument("--meta-out", help="Write the API response JSON here")
     y_up.set_defaults(func=cmd_youtube_upload)
 
@@ -886,6 +1151,33 @@ def build_parser() -> argparse.ArgumentParser:
     y_priv.add_argument("video_id")
     y_priv.add_argument("status", choices=["public", "unlisted", "private"])
     y_priv.set_defaults(func=cmd_youtube_update_privacy)
+
+    # --- thumbnail (optional; OpenAI gpt-image) ---
+    thumb = sub.add_parser(
+        "thumbnail", help="OPTIONAL: one-shot YouTube thumbnail via OpenAI gpt-image"
+    )
+    thumb.add_argument("--prompt", help="Full image prompt (overrides --title/--style)")
+    thumb.add_argument("--title", help="Video title/topic (a prompt is built from it)")
+    thumb.add_argument(
+        "--style",
+        default="bold, high contrast, bright colors, clean YouTube tech aesthetic",
+        help="Channel style/mood",
+    )
+    thumb.add_argument("--subject", help="Person/subject to feature (e.g. 'a curious man in a hoodie')")
+    thumb.add_argument("--output", help="Output PNG path (default: <download-dir>/thumbnail.png)")
+    thumb.add_argument("--model", default=DEFAULT_IMAGE_MODEL, help=f"Image model (default {DEFAULT_IMAGE_MODEL})")
+    thumb.add_argument("--size", default="1536x1024", help="Image size (gpt-image landscape ≈16:9)")
+    thumb.add_argument("--crop-16x9", action="store_true", help="Center-crop to true 16:9 (needs Pillow)")
+    thumb.set_defaults(func=cmd_thumbnail)
+
+    # --- audio (optional; Auphonic) ---
+    audio = sub.add_parser("audio", help="OPTIONAL: audio engineering").add_subparsers(dest="cmd")
+    a_enh = audio.add_parser("enhance", help="Enhance a video's audio via an Auphonic preset")
+    a_enh.add_argument("video", help="Path to the video file")
+    a_enh.add_argument("--preset", help="Auphonic preset UUID (default: AUPHONIC_PRESET)")
+    a_enh.add_argument("--output", help="Output mp4 (default: <name>-enhanced.mp4)")
+    a_enh.add_argument("--timeout", type=int, default=600, help="Max wait for Auphonic (seconds)")
+    a_enh.set_defaults(func=cmd_audio_enhance)
 
     return p
 

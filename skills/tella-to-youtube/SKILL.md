@@ -87,6 +87,23 @@ Nothing is uploaded anywhere — the files just sit neatly in the video folder n
 the master. Requires `ffmpeg`. Only run this when the user asks for the separated
 footage; it's not part of the default upload path.
 
+### Step 1c (optional): Enhance the audio with Auphonic
+
+If the user wants cleaner audio, run the master through an Auphonic preset before
+uploading. This extracts the audio, processes it, and muxes it back with **no video
+re-encode**:
+
+```bash
+python3 scripts/tella2yt.py audio enhance "[MASTER_MP4_PATH]"
+# → writes <name>-master-enhanced.mp4 next to the input
+```
+
+Requires `ffmpeg`, `AUPHONIC_API_KEY`, and `AUPHONIC_PRESET` (the UUID of a preset the
+user created in Auphonic — loudness, leveler, denoise, output format, etc.). The preset
+is where all the audio settings live; the CLI just runs it. If `AUPHONIC_PRESET` isn't
+set, tell the user to create one (Auphonic → Presets → New Preset) and see the README.
+If enhanced, use the `-enhanced.mp4` file for the upload in Step 3.
+
 ### Step 2: Generate title + description
 
 From the **full transcript** (plus Tella chapters and any angle the user gave),
@@ -146,6 +163,30 @@ Timestamps:
 
 If anything exceeds a limit, truncate and warn the user.
 
+### Step 2b (optional): Generate a thumbnail
+
+If the user wants a thumbnail, generate **one** high-impact 16:9 image (no grid) with
+OpenAI's gpt-image model:
+
+```bash
+python3 scripts/tella2yt.py thumbnail \
+  --title "[CHOSEN_TITLE]" \
+  --style "bold, high contrast, clean YouTube tech aesthetic" \
+  --subject "[optional: person/subject to feature]" \
+  --output "[VIDEO_FOLDER]/thumbnail.png" --crop-16x9
+```
+
+Requires `OPENAI_API_KEY`. The composition formula (emotion-first subject, room for a
+3–5 word overlay, high contrast, rule of thirds) is adapted from the **SamurAIGPT
+"youtube-thumbnail" skill** — credit it: https://github.com/SamurAIGPT/Generative-Media-Skills/blob/main/library/visual/youtube-thumbnail/SKILL.md
+We call OpenAI's Images API directly with `gpt-image-2` instead of muapi.
+
+Image models render text unreliably, so the prompt deliberately leaves text OUT — tell
+the user to add the overlay in post (Canva/Photoshop). To attach the thumbnail to the
+upload, pass `--thumbnail "[PATH]"` to the upload command in Step 3 (note: custom
+thumbnails require a phone-verified YouTube channel; if the API rejects it, the user
+adds it manually in Studio).
+
 ### Step 3: Upload to YouTube
 
 Write the chosen title + description into a metadata JSON, then upload.
@@ -167,8 +208,10 @@ META
 python3 scripts/tella2yt.py youtube upload "[VIDEO_FILE_PATH]" \
   --meta /tmp/tella2yt-meta.json \
   --meta-out /tmp/tella2yt-result.json
+  # add --thumbnail "[VIDEO_FOLDER]/thumbnail.png" if you generated one in Step 2b
 ```
 
+Use the `-enhanced.mp4` file as `[VIDEO_FILE_PATH]` if you ran Step 1c.
 YouTube auto-generates captions — no need to upload an SRT. `privacyStatus` defaults
 to `public`; use `unlisted` or `private` if the user wants a review step first.
 
@@ -184,9 +227,12 @@ the user.
 - **YouTube token expired / invalid** → `tella2yt youtube auth` re-runs consent.
 - **Upload interrupted** → the uploader uses resumable uploads with 5 retries and exponential backoff; re-run if it exhausts them.
 - **4K export is large** (1–4 GB) — that's expected; the resumable upload handles it.
+- **Thumbnail: `OPENAI_API_KEY` not set** → run `tella2yt setup` (optional step) or export it.
+- **Thumbnail rejected on upload (403)** → custom thumbnails need a phone-verified channel; add it manually in YouTube Studio.
+- **Auphonic: no preset** → set `AUPHONIC_PRESET` to a preset UUID you created in Auphonic (see README).
 
 ## Notes
 
 - **Category 28** = Science & Technology (a sensible default; change per content).
-- **No thumbnails, no A/B tests, no audio enhancement, no Drive archiving, no distribution.** This skill is deliberately the minimal grab→generate→upload path. For the full pipeline, see the separate `upload-to-my-youtube` skill.
+- **Core path is grab→generate→upload.** Two optional add-ons exist and only run when the user asks: a one-shot gpt-image thumbnail (Step 2b) and Auphonic audio enhancement (Step 1c). No A/B tests, no Drive archiving, no distribution — for the full pipeline see the separate `upload-to-my-youtube` skill.
 - **Config** lives in `~/.config/tella-to-youtube/` and is git-ignored. Setup is one-time.
