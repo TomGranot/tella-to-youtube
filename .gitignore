@@ -1,0 +1,21 @@
+# ---- Secrets & credentials (NEVER commit) ----
+.env
+*.token
+client_secrets.json
+*-creds.json
+*credentials*.json
+config.env
+
+# ---- Downloaded videos ----
+*.mp4
+*.mov
+*.zip
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ---- OS ----
+.DS_Store
