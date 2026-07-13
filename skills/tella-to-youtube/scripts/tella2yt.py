@@ -170,14 +170,21 @@ def tella_transcript_text(video: dict) -> str | None:
     return t.get("text")
 
 
-def tella_find_completed_export(video: dict) -> dict | None:
-    """Most recent completed *composited* export (skips raw StreamingUploads zips)."""
+def tella_find_completed_export(video: dict, kind: str = "video") -> dict | None:
+    """Most recent completed export of a kind.
+
+    kind="video": the composited final (screen+camera), used for the YouTube upload.
+    kind="raw":   the original per-clip uploads (a StreamingUploads zip that holds the
+                  separate camera and screen tracks) — used by `split`.
+    """
     for exp in reversed(video.get("exports", [])):
         if exp.get("status") != "completed" or not exp.get("downloadUrl"):
             continue
-        if "StreamingUploads" in exp.get("exportId", ""):
-            continue
-        return exp
+        is_raw = "StreamingUploads" in exp.get("exportId", "")
+        if kind == "raw" and is_raw:
+            return exp
+        if kind == "video" and not is_raw:
+            return exp
     return None
 
 
@@ -228,6 +235,17 @@ def _download(url: str, dest: Path) -> Path:
 def _safe_filename(name: str) -> str:
     safe = "".join(c if c.isalnum() or c in " -_" else "" for c in name)
     return safe.strip().replace(" ", "-")[:80] or "tella-video"
+
+
+def _video_dir(name: str) -> Path:
+    """A neat per-video folder: ~/Documents/tella-vids/<slug>/ (created on demand).
+
+    Everything for one recording lives here — the composited master and, if you run
+    `split`, the separated camera-only and screen-only tracks.
+    """
+    d = DOWNLOAD_DIR / _safe_filename(name)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def _print_video_summary(video: dict) -> None:
@@ -297,8 +315,8 @@ def cmd_tella_export(args):
         return
     if args.download:
         video = tella_get_video(args.video_id)
-        dest = DOWNLOAD_DIR / f"{_safe_filename(video.get('name', args.video_id))}.mp4"
-        _download(done["downloadUrl"], dest)
+        safe = _safe_filename(video.get("name", args.video_id))
+        _download(done["downloadUrl"], _video_dir(safe) / f"{safe}-master.mp4")
     else:
         print(f"  Download URL: {done['downloadUrl']}")
 
@@ -308,8 +326,153 @@ def cmd_tella_download(args):
     export = tella_find_completed_export(video)
     if not export:
         sys.exit("No completed export found. Run: tella2yt tella export <video_id> --download")
-    dest = DOWNLOAD_DIR / f"{_safe_filename(video.get('name', args.video_id))}.mp4"
-    _download(export["downloadUrl"], dest)
+    safe = _safe_filename(video.get("name", args.video_id))
+    _download(export["downloadUrl"], _video_dir(safe) / f"{safe}-master.mp4")
+
+
+# ---- Split: separate camera-only and screen-only tracks ---------------------
+#
+# Tella's *raw* export (a "StreamingUploads" zip) contains the original per-clip
+# source tracks recorded separately: a camera (webcam) track and a screen (display)
+# track per clip. `split` downloads that zip, sorts the tracks by type, and
+# concatenates each type into one file — so you get a camera-only cut (great for
+# vertical Shorts / talking-head) and a screen-only cut (for everything else),
+# alongside the composited master. Nothing is uploaded anywhere.
+
+
+def _extract_raw_tracks(zip_path: Path, work_dir: Path) -> dict[str, list[Path]]:
+    """Unzip a raw export and bucket the per-clip mp4 tracks by type.
+
+    Returns {"camera": [...], "screen": [...], "other": [...]} with each list in
+    clip order. Classification is by filename: a track whose name contains
+    "camera" is camera; anything else that lives inside a per-clip folder is
+    treated as the screen track (Tella names it Display/Screen/etc.). Files that
+    aren't inside a numbered clip folder land in "other".
+    """
+    import re
+    import zipfile
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    def clip_num(path: str) -> int:
+        m = re.search(r"Clip\s*(\d+)", path, re.IGNORECASE)
+        return int(m.group(1)) if m else 0
+
+    buckets: dict[str, list[tuple[int, str]]] = {"camera": [], "screen": [], "other": []}
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [
+            m for m in zf.namelist()
+            if m.lower().endswith(".mp4") and not m.endswith("/")
+        ]
+        for m in members:
+            zf.extract(m, work_dir)
+            base = m.rsplit("/", 1)[-1].lower()
+            in_subfolder = "/" in m  # per-clip source tracks live inside a clip folder
+            if "camera" in base:
+                buckets["camera"].append((clip_num(m), m))
+            elif in_subfolder:
+                # any non-camera track inside a clip folder is the screen/display track
+                buckets["screen"].append((clip_num(m), m))
+            else:
+                buckets["other"].append((clip_num(m), m))
+
+    # Sort by clip number, then path — deterministic even if folders aren't "Clip N".
+    return {
+        kind: [work_dir / m for _, m in sorted(items, key=lambda x: (x[0], x[1]))]
+        for kind, items in buckets.items()
+    }
+
+
+def _concat_mp4s(inputs: list[Path], output: Path) -> bool:
+    """Concatenate MP4s with ffmpeg's concat demuxer (stream-copy, re-encode fallback)."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        print("Error: ffmpeg not found. Install it: brew install ffmpeg (macOS) / apt install ffmpeg")
+        return False
+
+    if len(inputs) == 1:  # single clip — just copy it into place
+        shutil.copy(str(inputs[0]), str(output))
+        return True
+
+    list_file = output.parent / f".{output.stem}-concat.txt"
+    list_file.write_text("".join(f"file '{p}'\n" for p in inputs))
+    try:
+        cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file)]
+        res = subprocess.run([*cmd, "-c", "copy", str(output)], capture_output=True, text=True)
+        if res.returncode != 0:  # mixed codecs across clips → re-encode
+            print("  Stream-copy concat failed; re-encoding...")
+            res = subprocess.run(
+                [*cmd, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                 "-c:a", "aac", "-b:a", "192k", str(output)],
+                capture_output=True, text=True,
+            )
+        return res.returncode == 0
+    finally:
+        list_file.unlink(missing_ok=True)
+
+
+def cmd_tella_split(args):
+    """Download the raw export and split it into camera-only + screen-only files."""
+    import tempfile
+
+    video = tella_get_video(args.video_id)
+    safe = _safe_filename(video.get("name", args.video_id))
+    out_dir = _video_dir(safe)
+
+    cam_out = out_dir / f"{safe}-camera.mp4"
+    scr_out = out_dir / f"{safe}-screen.mp4"
+    if cam_out.exists() and scr_out.exists() and not args.force:
+        print(f"Already split: {out_dir}\n  Use --force to regenerate.")
+        return
+
+    # Find (or trigger) a completed raw export.
+    export = tella_find_completed_export(video, kind="raw")
+    if not export:
+        print("No raw export yet. Triggering one (granularity=raw)...")
+        result = tella_start_export(args.video_id, granularity="raw")
+        export_id = result.get("export", {}).get("exportId")
+        if not export_id:
+            sys.exit(f"Could not start raw export: {json.dumps(result, indent=2)}")
+        print(f"  Export ID: {export_id}")
+        export = tella_wait_for_export(args.video_id, export_id, timeout=args.timeout)
+        if not (export and export.get("downloadUrl")):
+            sys.exit("Raw export did not complete.")
+
+    zip_path = out_dir / f"{safe}-raw.zip"
+    _download(export["downloadUrl"], zip_path)
+
+    with tempfile.TemporaryDirectory(prefix="tella-split-") as tmp:
+        tracks = _extract_raw_tracks(zip_path, Path(tmp))
+        n_cam, n_scr = len(tracks["camera"]), len(tracks["screen"])
+        print(f"Found {n_cam} camera track(s), {n_scr} screen track(s).")
+        if tracks["other"]:
+            print(f"  ({len(tracks['other'])} unclassified track(s) left in the zip.)")
+
+        if not n_cam and not n_scr:
+            sys.exit("No camera/screen tracks found in the raw export.")
+
+        if n_cam:
+            print(f"Concatenating camera → {cam_out.name}")
+            if not _concat_mp4s(tracks["camera"], cam_out):
+                sys.exit("ffmpeg failed on the camera track.")
+        else:
+            print("  No camera track — skipping camera-only file.")
+
+        if n_scr:
+            print(f"Concatenating screen → {scr_out.name}")
+            if not _concat_mp4s(tracks["screen"], scr_out):
+                sys.exit("ffmpeg failed on the screen track.")
+        else:
+            print("  No screen track — skipping screen-only file.")
+
+    if not args.keep_zip:
+        zip_path.unlink(missing_ok=True)
+
+    print(f"\nDone. Folder: {out_dir}")
+    print("  Camera-only (Shorts / talking-head):", cam_out if n_cam else "—")
+    print("  Screen-only (everything else):     ", scr_out if n_scr else "—")
 
 
 # =============================================================================
@@ -620,6 +783,10 @@ def cmd_doctor(args):
     except ImportError:
         print("Google libs:      NOT INSTALLED (pip install google-api-python-client google-auth google-auth-oauthlib)")
 
+    # ffmpeg — only needed for `tella split` (camera/screen separation)
+    import shutil
+    print(f"ffmpeg:           {'installed' if shutil.which('ffmpeg') else 'NOT INSTALLED (needed only for `tella split` — brew install ffmpeg)'}")
+
     # Live checks (best-effort, non-fatal)
     if tella:
         try:
@@ -689,6 +856,15 @@ def build_parser() -> argparse.ArgumentParser:
     t_dl = tella.add_parser("download", help="Download latest completed export")
     t_dl.add_argument("video_id")
     t_dl.set_defaults(func=cmd_tella_download)
+
+    t_split = tella.add_parser(
+        "split", help="Separate camera-only + screen-only tracks into the video folder"
+    )
+    t_split.add_argument("video_id")
+    t_split.add_argument("--timeout", type=int, default=1200, help="Max wait for the raw export")
+    t_split.add_argument("--keep-zip", action="store_true", help="Keep the downloaded raw zip")
+    t_split.add_argument("--force", action="store_true", help="Regenerate even if files exist")
+    t_split.set_defaults(func=cmd_tella_split)
 
     # --- youtube group ---
     yt = sub.add_parser("youtube", help="YouTube operations").add_subparsers(dest="cmd")

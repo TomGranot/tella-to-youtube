@@ -64,8 +64,28 @@ python3 scripts/tella2yt.py tella export <VIDEO_ID> --resolution 4k --download
 python3 scripts/tella2yt.py tella download <VIDEO_ID>
 ```
 
-The file lands in `~/Documents/tella-vids/` (override with `TELLA2YT_DOWNLOAD_DIR`).
-Use this file for the upload.
+Each recording gets its own folder: `~/Documents/tella-vids/<video-slug>/` (override the
+base dir with `TELLA2YT_DOWNLOAD_DIR`). The composited master lands there as
+`<slug>-master.mp4` — use it for the upload.
+
+### Step 1b (optional): Split camera + screen tracks
+
+If the user wants separate footage — e.g. the camera-only cut for vertical Shorts /
+talking-head and the screen-only cut for everything else — run:
+
+```bash
+python3 scripts/tella2yt.py tella split <VIDEO_ID>
+```
+
+This downloads Tella's raw per-clip export and concatenates each source track by type
+into the same video folder:
+
+- `<slug>-camera.mp4` — camera (webcam) only, at its native resolution
+- `<slug>-screen.mp4` — screen (display) only
+
+Nothing is uploaded anywhere — the files just sit neatly in the video folder next to
+the master. Requires `ffmpeg`. Only run this when the user asks for the separated
+footage; it's not part of the default upload path.
 
 ### Step 2: Generate title + description
 

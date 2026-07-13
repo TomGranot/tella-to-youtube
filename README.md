@@ -16,6 +16,10 @@ No thumbnails, no A/B tests, no audio processing — just grab → generate → 
 2. Your agent generates a title + a description with timestamps from the transcript.
 3. Upload to **YouTube** in 4K.
 
+Optional: `tella split <video_id>` pulls the camera-only and screen-only tracks out separately
+(camera for Shorts, screen for everything else) into the recording's folder — no upload, just
+neatly organized files. Needs `ffmpeg`.
+
 ## Setup
 
 Run the interactive wizard once — it installs the Google libraries, stores your Tella API key,
@@ -68,6 +72,7 @@ tella2yt tella info <video_id>               # details incl. chapters
 tella2yt tella transcript <video_id>         # plain-text transcript
 tella2yt tella export <video_id> --resolution 4k --download
 tella2yt tella download <video_id>           # download latest completed export
+tella2yt tella split <video_id>              # separate camera-only + screen-only tracks (needs ffmpeg)
 
 tella2yt youtube auth                        # OAuth consent (browser)
 tella2yt youtube upload <file> --meta meta.json --meta-out result.json
