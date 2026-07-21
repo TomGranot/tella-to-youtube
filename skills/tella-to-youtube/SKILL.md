@@ -1,6 +1,6 @@
 ---
 name: tella-to-youtube
-description: Choose a video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just choose, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube".
+description: Choose a video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just choose, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube:tella-to-youtube".
 ---
 
 # Tella → YouTube
@@ -241,5 +241,5 @@ the user.
 ## Notes
 
 - **Category 28** = Science & Technology (a sensible default; change per content).
-- **Core path is grab→generate→upload.** Two optional add-ons exist and only run when the user asks: a one-shot gpt-image thumbnail (Step 2b) and Auphonic audio enhancement (Step 1c). No A/B tests, no Drive archiving, no distribution — for the full pipeline see the separate `upload-to-my-youtube` skill.
+- **Core path is choose→generate→upload.** Two optional add-ons exist and only run when the user asks: a one-shot gpt-image thumbnail (Step 2b) and Auphonic audio enhancement (Step 1c). No A/B tests, no Drive archiving, no distribution — for the full pipeline see the separate `upload-to-my-youtube` skill.
 - **Config** lives in `~/.config/tella-to-youtube/` and is git-ignored. Setup is one-time.
