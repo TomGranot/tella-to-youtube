@@ -1,19 +1,19 @@
 # tella-to-youtube
 
-A universal agent skill that turns your latest [Tella](https://www.tella.com/) screen recording
-into a published YouTube video: grab the video + transcript from Tella, have your agent write a
+A universal agent skill that turns a confirmed [Tella](https://www.tella.com/) screen recording
+into a published YouTube video: choose the video, grab its transcript, have your agent write a
 title and description from the transcript, and upload to YouTube in 4K.
 
 The logic lives in a plain [`SKILL.md`](./skills/tella-to-youtube/SKILL.md) plus one
 dependency-light Python CLI, so it runs under **Claude Code, Claude Cowork, Codex, Cursor, or by
 hand** — see [Install](#install).
 
-Core path is just grab → generate → upload. A few optional add-ons (thumbnail, audio, track
+Core path is just choose → generate → upload. A few optional add-ons (thumbnail, audio, track
 splitting) only run when you ask.
 
 ## What it does
 
-1. Grab the latest **Tella** recording + transcript.
+1. Choose and confirm a recent **Tella** recording, then grab its transcript.
 2. Your agent generates a title + a description with timestamps from the transcript.
 3. Upload to **YouTube** in 4K.
 
@@ -86,8 +86,7 @@ ln -s "$(pwd)/skills/tella-to-youtube" ~/.claude/skills/tella-to-youtube
 tella2yt setup                               # interactive first-run wizard
 tella2yt doctor                              # check deps + config
 
-tella2yt tella latest                        # newest video
-tella2yt tella list --limit 5                # recent videos
+tella2yt tella list --limit 5                # choose from recent videos
 tella2yt tella info <video_id>               # details incl. chapters
 tella2yt tella transcript <video_id>         # plain-text transcript
 tella2yt tella export <video_id> --resolution 4k --download

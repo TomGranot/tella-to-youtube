@@ -1,11 +1,11 @@
 ---
 name: tella-to-youtube
-description: Grab the latest video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just grab, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube".
+description: Choose a video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just choose, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube".
 ---
 
 # Tella → YouTube
 
-A minimal **grab → generate → upload** pipeline. It fetches your latest recording from Tella,
+A minimal **choose → generate → upload** pipeline. It fetches a recording you confirm from Tella,
 writes a title and description from the transcript, and uploads to YouTube. Nothing else.
 
 All Tella and YouTube operations go through one CLI: `scripts/tella2yt.py`
@@ -38,18 +38,21 @@ Setup is a one-time thing; skip straight to the workflow once `doctor` is clean.
 
 ### Step 1: Grab from Tella
 
-Fetch the latest video and its transcript.
+List recent videos and ask the user which one to publish.
 
 ```bash
-python3 scripts/tella2yt.py tella latest          # newest video (name, id, duration, chapters)
-python3 scripts/tella2yt.py tella list --limit 5  # if the user wants a different one
+python3 scripts/tella2yt.py tella list --limit 5
 ```
 
-If the user names a specific video, use that ID; otherwise default to the latest.
-Then read the full transcript — this is the **primary input** for the title and
-description:
+The API can return videos shared with the user as well as videos they created. Present the
+recent candidates with their names and IDs, then require the user to explicitly confirm one.
+Never infer the source video from list order or continue with an unconfirmed candidate.
+
+After confirmation, inspect the selected video and read its full transcript — this is the
+**primary input** for the title and description:
 
 ```bash
+python3 scripts/tella2yt.py tella info <VIDEO_ID>
 python3 scripts/tella2yt.py tella transcript <VIDEO_ID>
 ```
 
