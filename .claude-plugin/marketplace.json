@@ -1,20 +1,20 @@
 {
-  "name": "tella-skills",
+  "name": "tella-reviewed-skills",
   "owner": {
     "name": "Tom Granot",
     "email": "tom@granot.io"
   },
   "metadata": {
     "description": "Tom Granot's Tella video skills.",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "plugins": [
     {
-      "name": "tella-to-youtube",
+      "name": "tella-to-youtube-reviewed",
       "source": "./",
       "description": "Choose a Tella recording, generate title + description, upload to YouTube in 4K. No thumbnails.",
-      "version": "0.1.0",
-      "category": ["video", "productivity"],
+      "version": "0.1.1",
+      "category": "productivity",
       "strict": false
     }
   ]

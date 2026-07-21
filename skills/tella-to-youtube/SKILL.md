@@ -1,6 +1,6 @@
 ---
 name: tella-to-youtube
-description: Choose a video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just choose, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube:tella-to-youtube".
+description: Choose a video from Tella, generate a title + description from its transcript, and upload it to YouTube in 4K. Pulls the recording + transcript automatically. No thumbnails, no A/B tests, no distribution — just choose, generate, upload. Use when the user says "upload video", "upload to youtube", "tella to youtube", or "/tella-to-youtube-reviewed:tella-to-youtube".
 ---
 
 # Tella → YouTube
