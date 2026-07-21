@@ -65,12 +65,12 @@ Same repo, pick your agent.
 
 **Claude Code**
 ```
-/plugin marketplace add tella-butler/tella-to-youtube
-/plugin install tella-to-youtube-reviewed@tella-reviewed-skills
+/plugin marketplace add TomGranot/tella-to-youtube
+/plugin install tella-to-youtube@tella-skills
 ```
 
 **Claude Cowork** — Settings → Capabilities → Plugins → add the marketplace (repo or local path),
-then install **tella-to-youtube-reviewed**.
+then install **tella-to-youtube**.
 
 **Codex / Cursor** — no plugin system; they read [`AGENTS.md`](./AGENTS.md), which points at
 `SKILL.md`. Clone the repo into (or beside) your project.

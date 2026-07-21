@@ -1,11 +1,11 @@
 {
-  "name": "tella-to-youtube-reviewed",
+  "name": "tella-to-youtube",
   "description": "Choose a Tella recording, generate a title + description from the transcript, and upload it to YouTube in 4K. No thumbnails.",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "author": {
     "name": "Tom Granot",
     "email": "tom@granot.io"
   },
-  "homepage": "https://github.com/tella-butler/tella-to-youtube",
+  "homepage": "https://github.com/TomGranot/tella-to-youtube",
   "keywords": ["tella", "youtube", "video", "upload", "transcript"]
 }
