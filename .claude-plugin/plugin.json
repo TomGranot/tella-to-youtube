@@ -1,6 +1,6 @@
 {
   "name": "tella-to-youtube",
-  "description": "Grab your latest Tella recording, generate a title + description from the transcript, and upload it to YouTube in 4K. No thumbnails.",
+  "description": "Choose a Tella recording, generate a title + description from the transcript, and upload it to YouTube in 4K. No thumbnails.",
   "version": "0.1.0",
   "author": {
     "name": "Tom Granot",

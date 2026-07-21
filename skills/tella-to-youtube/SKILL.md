@@ -166,6 +166,10 @@ Timestamps:
 
 If anything exceeds a limit, truncate and warn the user.
 
+Before writing the metadata file or uploading anything, show the user the final title,
+description, tags, and privacy setting. Ask them to confirm both the metadata and one of
+`public`, `unlisted`, or `private`. Do not infer privacy or continue without this confirmation.
+
 ### Step 2b (optional): Generate a thumbnail
 
 If the user wants a thumbnail, generate **one** high-impact 16:9 image (no grid) with
@@ -200,7 +204,7 @@ cat > /tmp/tella2yt-meta.json << 'META'
   "title": "[CHOSEN_TITLE]",
   "description": "[DESCRIPTION]",
   "tags": ["tag1", "tag2", "tag3"],
-  "privacyStatus": "public",
+  "privacyStatus": "[CONFIRMED_PRIVACY_SETTING]",
   "categoryId": "28",
   "language": "en",
   "madeForKids": false,
@@ -215,8 +219,8 @@ python3 scripts/tella2yt.py youtube upload "[VIDEO_FILE_PATH]" \
 ```
 
 Use the `-enhanced.mp4` file as `[VIDEO_FILE_PATH]` if you ran Step 1c.
-YouTube auto-generates captions — no need to upload an SRT. `privacyStatus` defaults
-to `public`; use `unlisted` or `private` if the user wants a review step first.
+YouTube auto-generates captions — no need to upload an SRT. Use only the privacy setting
+the user confirmed in Step 2.
 
 The command prints the video ID, public URL, and Studio link. Surface all three to
 the user.
